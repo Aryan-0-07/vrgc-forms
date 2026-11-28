@@ -17,6 +17,8 @@ import {
 } from '@/types/events';
 import SpecularButton from './SpecularButton';
 import Gta6EventManager from './Gta6EventManager';
+import GeneralScannerModal from './GeneralScannerModal';
+import SquadAllotmentModal from './SquadAllotmentModal';
 
 // Helper to normalize image links (converts Imgur gallery or page URLs to direct image URLs)
 export function normalizeImageUrl(url: string): string {
@@ -62,6 +64,8 @@ export default function Events({
 
   // Create / Edit modal state
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
+  const [isGeneralScannerOpen, setIsGeneralScannerOpen] = useState<boolean>(false);
+  const [isSquadAllotmentOpen, setIsSquadAllotmentOpen] = useState<boolean>(false);
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [savingEvent, setSavingEvent] = useState<boolean>(false);
 
@@ -285,9 +289,25 @@ export default function Events({
           </p>
         </div>
 
-        {/* Action button */}
+        {/* Action buttons */}
         {isAdmin && (
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 flex-wrap">
+            <SpecularButton
+              onClick={() => setIsSquadAllotmentOpen(true)}
+              className="!px-5 !py-3.5 !rounded-2xl !bg-amber-600 hover:!bg-amber-500 !text-white !font-black !text-xs !tracking-wider !uppercase shadow-[0_0_25px_rgba(245,158,11,0.3)] flex items-center gap-2"
+            >
+              <span className="material-symbols-outlined text-base">groups</span>
+              <span>Squad Allotment</span>
+            </SpecularButton>
+
+            <SpecularButton
+              onClick={() => setIsGeneralScannerOpen(true)}
+              className="!px-5 !py-3.5 !rounded-2xl !bg-emerald-600 hover:!bg-emerald-500 !text-white !font-black !text-xs !tracking-wider !uppercase shadow-[0_0_25px_rgba(16,185,129,0.35)] flex items-center gap-2"
+            >
+              <span className="material-symbols-outlined text-base">qr_code_scanner</span>
+              <span>QR Scanner</span>
+            </SpecularButton>
+
             <SpecularButton
               onClick={handleOpenCreateModal}
               className="!px-6 !py-3.5 !rounded-2xl !bg-purple-600 hover:!bg-purple-500 !text-white !font-black !text-xs !tracking-wider !uppercase shadow-[0_0_25px_rgba(168,85,247,0.4)] flex items-center gap-2"
@@ -595,6 +615,17 @@ export default function Events({
       )}
 
       {/* Create / Edit Event Modal */}
+      {isSquadAllotmentOpen && (
+        <SquadAllotmentModal onClose={() => setIsSquadAllotmentOpen(false)} />
+      )}
+
+      {isGeneralScannerOpen && (
+        <GeneralScannerModal
+          onClose={() => setIsGeneralScannerOpen(false)}
+          userEmail={userEmail}
+        />
+      )}
+
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
           <div className="bg-[#120822] border border-purple-500/40 rounded-3xl p-6 sm:p-8 max-w-2xl w-full shadow-[0_0_60px_rgba(168,85,247,0.3)] space-y-6 my-8 text-left">
