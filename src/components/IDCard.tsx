@@ -10,6 +10,17 @@ import SpecularButton from './SpecularButton';
 import { IDCardRequest, generateShortId, formatDisplayId } from '@/types/idcard';
 import { getSuperAdminEmails } from '@/lib/superAdminsBridge';
 
+function normalizeGifUrl(url: string): string {
+  const trimmed = (url || '').trim();
+  if (!trimmed) return '';
+  // Convert Giphy webpage URLs like https://giphy.com/gifs/slug-<id> or https://giphy.com/gifs/<id>
+  const giphyMatch = trimmed.match(/^https?:\/\/(?:www\.)?giphy\.com\/gifs\/(?:.*-)?([a-zA-Z0-9]+)(?:[/?#].*)?$/i);
+  if (giphyMatch && giphyMatch[1]) {
+    return `https://media.giphy.com/media/${giphyMatch[1]}/giphy.gif`;
+  }
+  return trimmed;
+}
+
 interface IDCardProps {
   onRedirect: () => void;
   externalUser?: User | null;
@@ -2315,16 +2326,16 @@ const IDCard: React.FC<IDCardProps> = ({
         .getPublicUrl(photoFilePath);
 
       // 2. Upload Gaming Avatar strictly to 'avatar' Bucket (from file OR fetched from pasted GIF link)
-      let avatarPublicUrl = avatarUrlInput.trim();
-      if (avatarFile || avatarUrlInput.trim()) {
+      let avatarPublicUrl = normalizeGifUrl(avatarUrlInput);
+      if (avatarFile || avatarPublicUrl) {
         const timestamp = Date.now();
         let uploadBlob: Blob | File | null = avatarFile;
         let avatarExt = 'gif';
 
-        if (!uploadBlob && avatarUrlInput.trim()) {
+        if (!uploadBlob && avatarPublicUrl) {
           try {
             // Fetch pasted GIF link and convert to Blob for Supabase storage
-            const gifRes = await fetch(avatarUrlInput.trim());
+            const gifRes = await fetch(avatarPublicUrl);
             uploadBlob = await gifRes.blob();
             if (uploadBlob.type.includes('png')) avatarExt = 'png';
             else if (uploadBlob.type.includes('jpeg') || uploadBlob.type.includes('jpg')) avatarExt = 'jpg';
@@ -3136,7 +3147,7 @@ const IDCard: React.FC<IDCardProps> = ({
                         {existingSubmission.avatarUrl && (
                           <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none rounded-3xl">
                             <img
-                              src={existingSubmission.avatarUrl}
+                              src={normalizeGifUrl(existingSubmission.avatarUrl)}
                               alt="Avatar Watermark"
                               className="w-full h-full object-cover opacity-95 brightness-110 contrast-105"
                               referrerPolicy="no-referrer"
@@ -4339,7 +4350,7 @@ const IDCard: React.FC<IDCardProps> = ({
                                       {c.avatarUrl && (
                                         <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none rounded-3xl">
                                           <img
-                                            src={c.avatarUrl}
+                                            src={normalizeGifUrl(c.avatarUrl)}
                                             alt="Avatar Watermark"
                                             className="w-full h-full object-cover opacity-95 brightness-110 contrast-105"
                                             referrerPolicy="no-referrer"
@@ -5470,7 +5481,7 @@ const IDCard: React.FC<IDCardProps> = ({
                           {previewCandidate.avatarUrl && (
                             <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none rounded-3xl">
                               <img
-                                src={previewCandidate.avatarUrl}
+                                src={normalizeGifUrl(previewCandidate.avatarUrl)}
                                 alt="Avatar Watermark"
                                 className="w-full h-full object-cover opacity-95 brightness-110 contrast-105"
                                 referrerPolicy="no-referrer"
