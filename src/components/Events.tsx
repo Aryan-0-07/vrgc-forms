@@ -20,6 +20,7 @@ import Gta6EventManager from './Gta6EventManager';
 import GeneralScannerModal from './GeneralScannerModal';
 import SquadAllotmentModal from './SquadAllotmentModal';
 import CodeHeistEntriesManager from './CodeHeistEntriesManager';
+import { useAuth } from '@/lib/auth-context';
 
 // Helper to normalize image links (converts Imgur gallery or page URLs to direct image URLs)
 export function normalizeImageUrl(url: string): string {
@@ -53,6 +54,8 @@ export default function Events({
   userName = '',
   onRedirect,
 }: EventsProps) {
+  const { userRole, isSuperAdmin } = useAuth();
+  const canOperateScanner = isAdmin || isSuperAdmin || userRole === 'Technical';
   const [events, setEvents] = useState<ClubEvent[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [statusMessage, setStatusMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
@@ -291,37 +294,43 @@ export default function Events({
         </div>
 
         {/* Action buttons */}
-        {isAdmin && (
-          <div className="flex items-center gap-3 flex-wrap">
-            <SpecularButton
-              onClick={() => setIsSquadAllotmentOpen(true)}
-              className="!px-5 !py-3.5 !rounded-2xl !bg-amber-600 hover:!bg-amber-500 !text-white !font-black !text-xs !tracking-wider !uppercase shadow-[0_0_25px_rgba(245,158,11,0.3)] flex items-center gap-2"
-            >
-              <span className="material-symbols-outlined text-base">groups</span>
-              <span>Squad Allotment</span>
-            </SpecularButton>
+        {(isAdmin || canOperateScanner) && (
+          <div className="flex items-center gap-2.5 flex-wrap w-full sm:w-auto">
+            {canOperateScanner && (
+              <>
+                <SpecularButton
+                  onClick={() => setIsSquadAllotmentOpen(true)}
+                  className="flex-1 sm:flex-none justify-center !px-4 sm:!px-5 !py-3 sm:!py-3.5 !rounded-2xl !bg-amber-600 hover:!bg-amber-500 !text-white !font-black !text-xs !tracking-wider !uppercase shadow-[0_0_25px_rgba(245,158,11,0.3)] flex items-center gap-2"
+                >
+                  <span className="material-symbols-outlined text-base">groups</span>
+                  <span>Squad Allotment</span>
+                </SpecularButton>
 
-            <SpecularButton
-              onClick={() => setIsGeneralScannerOpen(true)}
-              className="!px-5 !py-3.5 !rounded-2xl !bg-emerald-600 hover:!bg-emerald-500 !text-white !font-black !text-xs !tracking-wider !uppercase shadow-[0_0_25px_rgba(16,185,129,0.35)] flex items-center gap-2"
-            >
-              <span className="material-symbols-outlined text-base">qr_code_scanner</span>
-              <span>QR Scanner</span>
-            </SpecularButton>
+                <SpecularButton
+                  onClick={() => setIsGeneralScannerOpen(true)}
+                  className="flex-1 sm:flex-none justify-center !px-4 sm:!px-5 !py-3 sm:!py-3.5 !rounded-2xl !bg-emerald-600 hover:!bg-emerald-500 !text-white !font-black !text-xs !tracking-wider !uppercase shadow-[0_0_25px_rgba(16,185,129,0.35)] flex items-center gap-2"
+                >
+                  <span className="material-symbols-outlined text-base">qr_code_scanner</span>
+                  <span>QR Scanner</span>
+                </SpecularButton>
+              </>
+            )}
 
-            <SpecularButton
-              onClick={handleOpenCreateModal}
-              className="!px-6 !py-3.5 !rounded-2xl !bg-purple-600 hover:!bg-purple-500 !text-white !font-black !text-xs !tracking-wider !uppercase shadow-[0_0_25px_rgba(168,85,247,0.4)] flex items-center gap-2"
-            >
-              <span className="material-symbols-outlined text-base">add_circle</span>
-              <span>Create Event</span>
-            </SpecularButton>
+            {isAdmin && (
+              <SpecularButton
+                onClick={handleOpenCreateModal}
+                className="w-full sm:w-auto justify-center !px-6 !py-3 sm:!py-3.5 !rounded-2xl !bg-purple-600 hover:!bg-purple-500 !text-white !font-black !text-xs !tracking-wider !uppercase shadow-[0_0_25px_rgba(168,85,247,0.4)] flex items-center gap-2"
+              >
+                <span className="material-symbols-outlined text-base">add_circle</span>
+                <span>Create Event</span>
+              </SpecularButton>
+            )}
           </div>
         )}
       </div>
 
       {/* Main Tabs Navigation (All Events vs Samvitya GTA 6) */}
-      <div className="flex items-center gap-3 p-1.5 bg-[#0f051c]/90 border border-purple-500/25 rounded-2xl w-fit">
+      <div className="flex items-center gap-2 sm:gap-3 p-1.5 bg-[#0f051c]/90 border border-purple-500/25 rounded-2xl w-full sm:w-fit overflow-x-auto">
         <button
           onClick={() => setActiveTab('events')}
           className={`px-5 py-2.5 rounded-xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer ${
