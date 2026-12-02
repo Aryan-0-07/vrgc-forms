@@ -4,6 +4,7 @@ import { adminDb, hasAdminCredentials } from '@/lib/firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { authenticateRequest } from '@/lib/server/auth';
 import { DEFAULT_ID_CARD_SETTINGS, generateShortId } from '@/types/idcard';
+import { sanitizeRazorpayNote } from '@/lib/payments';
 
 export async function POST(request: Request) {
   try {
@@ -42,8 +43,8 @@ export async function POST(request: Request) {
               receipt: cleanReceipt,
               notes: {
                 type: 'id_replacement',
-                requestId,
-                paymentId,
+                requestId: sanitizeRazorpayNote(requestId),
+                paymentId: sanitizeRazorpayNote(paymentId),
               },
             };
 
@@ -176,9 +177,9 @@ export async function POST(request: Request) {
             receipt: cleanReceipt,
             notes: {
               type: 'id_replacement',
-              requestId,
-              paymentId,
-              userEmail: callerEmail,
+              requestId: sanitizeRazorpayNote(requestId),
+              paymentId: sanitizeRazorpayNote(paymentId),
+              userEmail: sanitizeRazorpayNote(callerEmail),
             },
           };
 

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { adminDb, hasAdminCredentials } from '@/lib/firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { authenticateRequest } from '@/lib/server/auth';
+import { sanitizeRazorpayNote } from '@/lib/payments';
 
 export async function POST(request: Request) {
   try {
@@ -148,9 +149,9 @@ export async function POST(request: Request) {
       currency: paymentData.currency || safeCurrency,
       receipt: cleanReceipt,
       notes: {
-        paymentId: cleanPaymentId,
-        userEmail: callerEmail,
-        title: String(paymentData.title || (typeof title === 'string' ? title.slice(0, 128) : '') || ''),
+        paymentId: sanitizeRazorpayNote(cleanPaymentId),
+        userEmail: sanitizeRazorpayNote(callerEmail),
+        title: sanitizeRazorpayNote(paymentData.title || title),
       },
     };
 

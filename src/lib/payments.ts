@@ -17,6 +17,25 @@ import {
 } from 'firebase/firestore';
 import { PaymentItem, PaymentStatus } from '@/types/payment';
 
+// ─── Razorpay Note Sanitizer Helper ──────────────────────────────────────────
+/**
+ * Razorpay's backend rejects emojis (4-byte UTF-8) and empty strings in the `notes` object
+ * with "The notes field should contain valid UTF-8 encoded characters."
+ * This helper normalizes dashes/quotes, removes emojis and 4-byte characters,
+ * collapses whitespace, guarantees a non-empty string, and caps length at 256 chars.
+ */
+export function sanitizeRazorpayNote(value: any, fallback = 'N/A'): string {
+  if (value === null || value === undefined) return fallback;
+  const str = String(value)
+    .replace(/[\u2010-\u2015]/g, '-')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[^\x20-\x7E]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return str.length > 0 ? str.slice(0, 256) : fallback;
+}
+
 // ─── Firestore Collection Names ───────────────────────────────────────────────
 export const PAYMENTS_COLLECTION = 'payments';
 export const INVOICES_COLLECTION = 'payments';

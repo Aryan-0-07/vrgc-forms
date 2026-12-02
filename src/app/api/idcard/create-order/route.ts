@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { adminDb, hasAdminCredentials } from '@/lib/firebase-admin';
 import { DEFAULT_ID_CARD_SETTINGS, generateShortId } from '@/types/idcard';
+import { sanitizeRazorpayNote } from '@/lib/payments';
 
 export async function POST(request: Request) {
   try {
@@ -81,10 +82,10 @@ export async function POST(request: Request) {
       receipt: cleanReceipt,
       notes: {
         type: 'id_replacement',
-        requestId: String(requestId),
-        paymentId: String(paymentId),
-        userEmail: String(userEmail),
-        candidateName: String(candidateName),
+        requestId: sanitizeRazorpayNote(requestId),
+        paymentId: sanitizeRazorpayNote(paymentId),
+        userEmail: sanitizeRazorpayNote(userEmail),
+        candidateName: sanitizeRazorpayNote(candidateName),
       },
     });
 

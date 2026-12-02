@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
-import { adminDb } from '@/lib/firebase-admin';
-import { authenticateRequest } from '@/lib/server/auth';
-import { SERVER_CONFIG } from '@/lib/server/config';
+import { adminDb, hasAdminCredentials } from '@/lib/firebase-admin';
+import { authenticateRequest, isAuthorizedMemberAdmin } from '@/lib/server/auth';
 import { FieldValue } from 'firebase-admin/firestore';
+import { normalizeMemberGender, type MemberGender } from '@/lib/userUtils';
 
 interface ImportMemberItem {
   name: string;
@@ -11,39 +11,7 @@ interface ImportMemberItem {
   phone?: string;
   team: string;
   position: string;
-}
-
-async function isAuthorizedToImport(email: string | null): Promise<boolean> {
-  if (!email) return false;
-  const normalized = email.toLowerCase().trim();
-
-  // 1. Super Admin via env
-  if (SERVER_CONFIG.SUPER_ADMIN_EMAILS.some((e) => e.toLowerCase().trim() === normalized)) {
-    return true;
-  }
-
-  try {
-    // 2. Super Admins collection
-    const superDoc = await adminDb.collection('super_admins').doc(normalized).get();
-    if (superDoc.exists) return true;
-
-    // 3. Admins collection
-    const adminDoc = await adminDb.collection('admins').doc(normalized).get();
-    if (adminDoc.exists) return true;
-
-    // 4. Role check from config/permissions or roles collection
-    const roleDoc = await adminDb.collection('roles').doc(normalized).get();
-    if (roleDoc.exists) {
-      const userRole = roleDoc.data()?.role;
-      if (userRole && ['admin', 'super admin', 'technical'].includes(userRole.toLowerCase())) {
-        return true;
-      }
-    }
-  } catch (err) {
-    console.warn('[Members Import API] Auth check error:', err);
-  }
-
-  return false;
+  gender?: string;
 }
 
 export async function POST(req: Request) {
@@ -54,11 +22,18 @@ export async function POST(req: Request) {
     }
 
     const callerEmail = authResult.user.email;
-    const authorized = await isAuthorizedToImport(callerEmail);
+    const authorized = await isAuthorizedMemberAdmin(callerEmail);
     if (!authorized) {
       return NextResponse.json(
         { success: false, error: 'Forbidden: You must be an Administrator to import members.' },
         { status: 403 }
+      );
+    }
+
+    if (!hasAdminCredentials()) {
+      return NextResponse.json(
+        { success: false, error: 'Firebase Admin credentials are not configured in this environment.' },
+        { status: 503 }
       );
     }
 
@@ -83,7 +58,7 @@ export async function POST(req: Request) {
     const membersCollection = adminDb.collection('members');
 
     // Clean and deduplicate payload within the batch
-    const sanitizedList: (ImportMemberItem & { docId: string })[] = [];
+    const sanitizedList: (Omit<ImportMemberItem, 'gender'> & { gender: MemberGender | ''; docId: string })[] = [];
     const seenKeys = new Set<string>();
 
     for (const m of rawMembers) {
@@ -93,6 +68,7 @@ export async function POST(req: Request) {
       const cleanPhone = (m.phone || '').trim();
       const cleanTeam = (m.team || 'General').trim();
       const cleanPos = (m.position || 'Member').trim();
+      const cleanGender = normalizeMemberGender(m.gender);
 
       if (!cleanEmail && !cleanReg && !cleanName) continue;
 
@@ -108,6 +84,7 @@ export async function POST(req: Request) {
           phone: cleanPhone,
           team: cleanTeam,
           position: cleanPos,
+          gender: cleanGender,
           docId,
         });
       }
@@ -137,19 +114,19 @@ export async function POST(req: Request) {
 
       for (const item of chunk) {
         const docRef = membersCollection.doc(item.docId);
-        batch.set(
-          docRef,
-          {
-            name: item.name,
-            registrationNumber: item.registrationNumber,
-            email: item.email,
-            phone: item.phone || '',
-            team: item.team,
-            position: item.position,
-            updatedAt: nowIso,
-          },
-          { merge: true }
-        );
+        const memberPayload: Record<string, any> = {
+          name: item.name,
+          registrationNumber: item.registrationNumber,
+          email: item.email,
+          phone: item.phone || '',
+          team: item.team,
+          position: item.position,
+          updatedAt: nowIso,
+        };
+        if (item.gender) {
+          memberPayload.gender = item.gender;
+        }
+        batch.set(docRef, memberPayload, { merge: true });
 
         const cleanEmail = (item.email || '').toLowerCase().trim();
         const cleanReg = (item.registrationNumber || '').toUpperCase().trim();

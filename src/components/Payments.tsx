@@ -22,6 +22,7 @@ import {
   isInvoiceExpired,
   getLogEventTimestamp,
   parseTimestampMs,
+  sanitizeRazorpayNote,
   TransactionLog,
   togglePaymentFacultyVisibility,
   PAYMENTS_COLLECTION,
@@ -1807,7 +1808,7 @@ const Payments: React.FC<PaymentsProps> = ({
         amount: orderData.amount,
         currency: orderData.currency,
         name: 'VRGC Platform',
-        description: payment.title,
+        description: sanitizeRazorpayNote(payment.title),
         order_id: orderData.order_id,
         image: '/icon.svg',
         prefill: {

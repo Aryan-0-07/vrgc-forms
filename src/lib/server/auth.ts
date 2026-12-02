@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { adminAuth } from '@/lib/firebase-admin';
+import { adminAuth, adminDb, hasAdminCredentials } from '@/lib/firebase-admin';
+import { SERVER_CONFIG } from '@/lib/server/config';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 
 if (typeof window !== 'undefined') {
@@ -83,4 +84,41 @@ export async function authenticateRequest(
       ),
     };
   }
+}
+
+/**
+ * Checks whether an authenticated user email holds Admin / Technical permissions
+ * required for Member Roster management operations.
+ */
+export async function isAuthorizedMemberAdmin(email: string | null): Promise<boolean> {
+  if (!email) return false;
+  const normalized = email.toLowerCase().trim();
+
+  if (SERVER_CONFIG.SUPER_ADMIN_EMAILS.some((e) => e.toLowerCase().trim() === normalized)) {
+    return true;
+  }
+
+  if (!hasAdminCredentials()) {
+    return false;
+  }
+
+  try {
+    const superDoc = await adminDb.collection('super_admins').doc(normalized).get();
+    if (superDoc.exists) return true;
+
+    const adminDoc = await adminDb.collection('admins').doc(normalized).get();
+    if (adminDoc.exists) return true;
+
+    const roleDoc = await adminDb.collection('roles').doc(normalized).get();
+    if (roleDoc.exists) {
+      const userRole = roleDoc.data()?.role;
+      if (userRole && ['admin', 'super admin', 'super administrator', 'technical'].includes(userRole.toLowerCase())) {
+        return true;
+      }
+    }
+  } catch (err) {
+    console.warn('[Member Admin Auth] Verification warning:', err);
+  }
+
+  return false;
 }

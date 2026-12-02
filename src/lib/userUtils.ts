@@ -58,3 +58,17 @@ export function cleanFullName(name?: string | null, knownRegNo?: string | null):
 
   return cleaned;
 }
+
+export type MemberGender = 'Male' | 'Female';
+
+/**
+ * Normalizes gender values from database documents, CSVs, or forms
+ * into canonical `'Male' | 'Female' | ''`.
+ */
+export function normalizeMemberGender(raw: unknown): MemberGender | '' {
+  if (raw === null || raw === undefined) return '';
+  const clean = String(raw).trim().toLowerCase();
+  if (clean === 'male' || clean === 'm') return 'Male';
+  if (clean === 'female' || clean === 'f') return 'Female';
+  return '';
+}

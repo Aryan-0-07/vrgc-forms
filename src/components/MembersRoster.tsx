@@ -17,6 +17,7 @@ import {
   saveClubMetadata,
   fetchPermissionsConfig,
 } from '@/lib/permissions';
+import { normalizeMemberGender, type MemberGender } from '@/lib/userUtils';
 import SpecularButton from './SpecularButton';
 
 export interface RosterMember {
@@ -25,6 +26,7 @@ export interface RosterMember {
   registrationNumber: string;
   email: string;
   phone?: string;
+  gender?: MemberGender | '';
   team: string;
   teams: string[];
   position: string;
@@ -51,8 +53,12 @@ export interface ParsedMemberRow {
   registrationNumber: string;
   email: string;
   phone: string;
+  gender?: MemberGender | '';
   team: string;
   position: string;
+  hasEmailValue?: boolean;
+  hasPhoneValue?: boolean;
+  hasGenderValue?: boolean;
 }
 
 export interface ClashingMemberRecord {
@@ -69,8 +75,12 @@ export interface PreviewMemberRecord {
   registrationNumber: string;
   email: string;
   phone: string;
+  gender?: MemberGender | '';
   team: string;
   position: string;
+  hasEmailValue?: boolean;
+  hasPhoneValue?: boolean;
+  hasGenderValue?: boolean;
   isExisting: boolean;
   existingMember?: RosterMember;
   selected: boolean;
@@ -211,6 +221,23 @@ function parseCSV(text: string): Record<string, any>[] {
   return sheetRowsToObjects(lines);
 }
 
+function GenderBadge({ gender }: { gender?: string }) {
+  const normalized = normalizeMemberGender(gender);
+  if (!normalized) return null;
+  const isMale = normalized === 'Male';
+  return (
+    <span
+      className={`inline-flex items-center px-2 py-0.5 rounded text-[9.5px] font-bold border shrink-0 ${
+        isMale
+          ? 'bg-sky-950/60 text-sky-300 border-sky-700/50'
+          : 'bg-pink-950/60 text-pink-300 border-pink-700/50'
+      }`}
+    >
+      {normalized}
+    </span>
+  );
+}
+
 interface MembersRosterProps {
   onRedirect?: () => void;
   isAdmin?: boolean;
@@ -229,6 +256,7 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedTeam, setSelectedTeam] = useState<string>('ALL');
   const [selectedPosition, setSelectedPosition] = useState<string>('ALL');
+  const [selectedGender, setSelectedGender] = useState<'ALL' | 'Male' | 'Female' | 'UNSPECIFIED'>('ALL');
   const [blockedFilter, setBlockedFilter] = useState<'ALL' | 'BLOCKED' | 'UNBLOCKED'>('ALL');
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
 
@@ -249,7 +277,7 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
   const [previewMembers, setPreviewMembers] = useState<PreviewMemberRecord[]>([]);
   const [previewFilter, setPreviewFilter] = useState<'all' | 'new' | 'existing'>('all');
   const [previewSearch, setPreviewSearch] = useState<string>('');
-  const [conflictMode, setConflictMode] = useState<'update' | 'skip'>('update');
+  const [conflictMode, setConflictMode] = useState<'update' | 'skip' | 'gender_only'>('update');
   const [savingImport, setSavingImport] = useState<boolean>(false);
   const [importError, setImportError] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -262,6 +290,7 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
     registrationNumber: '',
     email: '',
     phone: '',
+    gender: '',
     team: 'Technical',
     position: 'Member',
   });
@@ -305,6 +334,8 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
             const isLd = posLower.includes('lead') || posLower.includes('head');
             const assignedTeams = extractMemberTeams(rawTeam);
             const memberPhoto = data.photoUrl || data.photoURL || data.avatarUrl || data.photo || data.image || data.avatar || '';
+            const memberGender = normalizeMemberGender(data.gender || data.Gender || '');
+            const prevMember = membersMap.get(mapKey);
 
             const isStubRecord = (!data.name || data.name === 'Member') && (!reg || reg.includes('@') || reg === (email || '').toUpperCase());
             if (isStubRecord) {
@@ -318,15 +349,16 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
               name: data.name || data.Name || data.fullName || 'Member',
               registrationNumber: reg,
               email: email || `${reg.toLowerCase()}@vitbhopal.ac.in`,
-              phone: data.phone || data.Phone || '',
+              phone: data.phone || data.Phone || prevMember?.phone || '',
+              gender: memberGender || prevMember?.gender || '',
               team: assignedTeams.join(' • '),
               teams: assignedTeams,
               position: pos || 'Member',
-              avatarUrl: memberPhoto,
+              avatarUrl: memberPhoto || prevMember?.avatarUrl || '',
               isCoPresident: isCoPres,
               isCoordinator: isCoord,
               isLead: isLd,
-              isBlocked: data.isBlocked === true,
+              isBlocked: data.isBlocked === true || prevMember?.isBlocked === true,
             });
           }
         });
@@ -356,6 +388,9 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
             }
             if (!existing.phone && data.phone) {
               existing.phone = data.phone;
+            }
+            if (!existing.gender && (data.gender || data.Gender)) {
+              existing.gender = normalizeMemberGender(data.gender || data.Gender);
             }
             if (data.isBlocked === true) {
               existing.isBlocked = true;
@@ -428,12 +463,17 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
   }, [isSuperAdmin, userRole]);
 
   // Compute team counts & metrics
-  const { teamCounts, leadershipPeople, uniqueTeams } = useMemo(() => {
+  const { teamCounts, leadershipPeople, uniqueTeams, genderCounts } = useMemo(() => {
     const counts: Record<string, number> = {};
     const teams = new Set<string>();
     const leadership: LeadershipPerson[] = [];
+    const gCounts = { male: 0, female: 0, unspecified: 0 };
 
     members.forEach((m) => {
+      if (m.gender === 'Male') gCounts.male++;
+      else if (m.gender === 'Female') gCounts.female++;
+      else gCounts.unspecified++;
+
       m.teams.forEach((t) => {
         counts[t] = (counts[t] || 0) + 1;
         teams.add(t);
@@ -468,6 +508,7 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
       teamCounts: counts,
       leadershipPeople: leadership,
       uniqueTeams: Array.from(teams).sort(),
+      genderCounts: gCounts,
     };
   }, [members]);
 
@@ -498,6 +539,13 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
         matchesPosition = !m.isCoPresident && !m.isCoordinator && !m.isLead;
       }
 
+      let matchesGender = true;
+      if (selectedGender === 'Male' || selectedGender === 'Female') {
+        matchesGender = m.gender === selectedGender;
+      } else if (selectedGender === 'UNSPECIFIED') {
+        matchesGender = !m.gender;
+      }
+
       let matchesBlocked = true;
       if (blockedFilter === 'BLOCKED') {
         matchesBlocked = !!m.isBlocked;
@@ -505,9 +553,9 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
         matchesBlocked = !m.isBlocked;
       }
 
-      return matchesSearch && matchesTeam && matchesPosition && matchesBlocked;
+      return matchesSearch && matchesTeam && matchesPosition && matchesGender && matchesBlocked;
     });
-  }, [members, searchQuery, selectedTeam, selectedPosition, blockedFilter]);
+  }, [members, searchQuery, selectedTeam, selectedPosition, selectedGender, blockedFilter]);
 
   // Page limit for progressive loading (load 12 at a time, exactly like ID card loading system)
   const PAGE_SIZE = 12;
@@ -517,7 +565,7 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPageLimit(PAGE_SIZE);
-  }, [searchQuery, selectedTeam, selectedPosition, blockedFilter]);
+  }, [searchQuery, selectedTeam, selectedPosition, selectedGender, blockedFilter]);
 
   // Paginated visible members slice
   const visibleMembers = useMemo(() => {
@@ -624,9 +672,9 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
   // ─── CSV / XLSX Import Logic ────────────────────────────────────────────────
   const handleDownloadTemplate = () => {
     const csvContent =
-      'Name,Registration Number,Email,Phone,Domain,Position\r\n' +
-      'John Doe,24BCG10001,john.24bcg10001@vitbhopal.ac.in,9876543210,Technical Team,Core Member\r\n' +
-      'Jane Smith,24BCG10002,jane.24bcg10002@vitbhopal.ac.in,9876543211,Design Team,Lead\r\n';
+      'Name,Registration Number,Email,Phone,Domain,Position,Gender\r\n' +
+      'John Doe,24BCG10001,john.24bcg10001@vitbhopal.ac.in,9876543210,Technical Team,Core Member,Male\r\n' +
+      'Jane Smith,24BCG10002,jane.24bcg10002@vitbhopal.ac.in,9876543211,Design Team,Lead,Female\r\n';
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -676,15 +724,17 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
       ['reg no', 'regno', 'registration', 'roll no']
     ).toUpperCase();
 
-    const email = getVal(
+    const rawEmail = getVal(
       ['email', 'email address', 'vit email', 'email id', 'email_id', 'mail', 'vit email id', 'college email', 'official email', 'e-mail', 'mail id', 'vit mail'],
       ['email', 'mail']
     ).toLowerCase();
 
-    const phone = getVal(
+    const rawPhone = getVal(
       ['phone', 'phone number', 'mobile', 'contact', 'mobile number', 'whatsapp', 'whatsapp number', 'phone_number', 'contact number', 'mobile_no', 'phone no', 'phone no.'],
       ['phone', 'mobile', 'contact', 'whatsapp']
     );
+
+    const gender = normalizeMemberGender(getVal(['gender', 'sex'], ['gender']));
 
     const team =
       getVal(['domain', 'team', 'department', 'subdivision', 'assigned team', 'assigned domain', 'club domain', 'teams', 'domains', 'dept', 'track'], ['domain', 'team', 'department', 'subdivision']) ||
@@ -694,17 +744,21 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
       getVal(['position', 'role', 'designation', 'post', 'status', 'positions', 'designations', 'title'], ['position', 'role', 'designation', 'post']) ||
       'Member';
 
-    if (!email && !registrationNumber && !name) {
+    if (!rawEmail && !registrationNumber && !name) {
       return null;
     }
 
     return {
       name: name || 'Member',
       registrationNumber,
-      email: email || (registrationNumber ? `${registrationNumber.toLowerCase()}@vitbhopal.ac.in` : ''),
-      phone,
+      email: rawEmail || (registrationNumber ? `${registrationNumber.toLowerCase()}@vitbhopal.ac.in` : ''),
+      phone: rawPhone,
+      gender,
       team,
       position,
+      hasEmailValue: Boolean(rawEmail),
+      hasPhoneValue: Boolean(rawPhone),
+      hasGenderValue: Boolean(gender),
     };
   }
 
@@ -771,7 +825,7 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
       const previewList: PreviewMemberRecord[] = parsedMembers.map((incoming, idx) => {
         const existing = members.find(
           (m) =>
-            (incoming.email && m.email.toLowerCase() === incoming.email.toLowerCase()) ||
+            (incoming.hasEmailValue && incoming.email && m.email.toLowerCase() === incoming.email.toLowerCase()) ||
             (incoming.registrationNumber &&
               m.registrationNumber &&
               m.registrationNumber.toUpperCase() === incoming.registrationNumber.toUpperCase())
@@ -779,17 +833,26 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
 
         return {
           id: `preview-${idx}-${incoming.registrationNumber || incoming.email || idx}`,
-          name: incoming.name,
+          name: existing?.name && !incoming.hasEmailValue ? existing.name : incoming.name,
           registrationNumber: incoming.registrationNumber,
-          email: incoming.email,
-          phone: incoming.phone,
+          email: existing?.email && !incoming.hasEmailValue ? existing.email : incoming.email,
+          phone: incoming.hasPhoneValue ? incoming.phone : (existing?.phone || ''),
+          gender: incoming.gender || '',
           team: incoming.team,
           position: incoming.position,
+          hasEmailValue: incoming.hasEmailValue,
+          hasPhoneValue: incoming.hasPhoneValue,
+          hasGenderValue: incoming.hasGenderValue,
           isExisting: Boolean(existing),
           existingMember: existing,
           selected: true, // Default to checked
         };
       });
+
+      const hasExisting = previewList.some((m) => m.isExisting);
+      const hasGenderData = previewList.some((m) => Boolean(m.gender));
+      const omitsContactCols = previewList.every((m) => !m.hasEmailValue && !m.hasPhoneValue);
+      setConflictMode(hasExisting && hasGenderData && omitsContactCols ? 'gender_only' : 'update');
 
       setPreviewMembers(previewList);
       setImportStep('preview');
@@ -836,7 +899,85 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
         throw new Error('Please select at least one member to import.');
       }
 
-      // Filter based on conflictMode if user chose 'skip' existing
+      // Filter based on conflictMode
+      if (conflictMode === 'gender_only') {
+        const genderUpdates = selectedRecords
+          .filter((m) => m.isExisting && m.registrationNumber && m.gender)
+          .map((m) => ({
+            registrationNumber: m.registrationNumber.toUpperCase().trim(),
+            gender: normalizeMemberGender(m.gender) as MemberGender,
+          }))
+          .filter((u) => Boolean(u.gender));
+
+        if (genderUpdates.length === 0) {
+          throw new Error('No existing members with valid Male/Female gender values are selected to update.');
+        }
+
+        const targetByReg = new Map<string, MemberGender>();
+        genderUpdates.forEach((u) => targetByReg.set(u.registrationNumber, u.gender));
+
+        let syncedCount = 0;
+        let directSuccess = false;
+
+        try {
+          // Read existing docs so every backing doc (including duplicate registration docs) updates ONLY `gender`
+          const membersSnap = await getDocs(collection(db, 'members'));
+          const docsToUpdate: Array<{ ref: any; gender: MemberGender }> = [];
+
+          membersSnap.forEach((docSnap) => {
+            const data = docSnap.data() || {};
+            const reg = String(
+              data.registrationNumber || data['Registration Number'] || data.regNo || docSnap.id || ''
+            )
+              .toUpperCase()
+              .trim();
+            const targetGender = targetByReg.get(reg);
+            if (!targetGender) return;
+            if (normalizeMemberGender(data.gender) !== targetGender) {
+              docsToUpdate.push({ ref: docSnap.ref, gender: targetGender });
+            }
+          });
+
+          const CHUNK_SIZE = 400;
+          for (let i = 0; i < docsToUpdate.length; i += CHUNK_SIZE) {
+            const chunk = docsToUpdate.slice(i, i + CHUNK_SIZE);
+            const batch = writeBatch(db);
+            for (const entry of chunk) {
+              batch.update(entry.ref, { gender: entry.gender });
+            }
+            await batch.commit();
+            syncedCount += chunk.length;
+          }
+          directSuccess = true;
+        } catch (directErr) {
+          console.warn('[Members Gender Sync] Direct Firestore update notice, trying Admin API:', directErr);
+        }
+
+        if (!directSuccess) {
+          const token = await getClientAuthToken();
+          const res = await fetch('/api/members/sync-gender', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ updates: genderUpdates }),
+          });
+          const resData = await res.json().catch(() => null);
+          if (!res.ok || !resData?.success) {
+            throw new Error(resData?.error || `Failed to sync gender updates (Status ${res.status})`);
+          }
+          syncedCount = resData.updatedDocs ?? genderUpdates.length;
+        }
+
+        await loadAllMembers();
+        setImportModalOpen(false);
+        setImportStep('upload');
+        setPreviewMembers([]);
+        alert(`✅ Safely updated gender on ${syncedCount} Firestore document(s) across ${targetByReg.size} member(s). Zero other fields were altered.`);
+        return;
+      }
+
       const toImport = selectedRecords.filter((m) => {
         if (m.isExisting && conflictMode === 'skip') {
           return false;
@@ -853,6 +994,7 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
         registrationNumber: m.registrationNumber,
         email: m.email,
         phone: m.phone,
+        gender: m.gender || '',
         team: m.team,
         position: m.position,
       }));
@@ -888,26 +1030,29 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
             const cleanReg = (m.registrationNumber || '').toUpperCase().trim();
             const cleanEmail = (m.email || '').toLowerCase().trim();
             const cleanPhone = (m.phone || '').trim();
+            const cleanGender = normalizeMemberGender(m.gender);
             const cleanTeam = (m.team || 'General').trim();
             const cleanPos = (m.position || 'Member').trim();
 
-            const targetDocId = (cleanReg || cleanEmail.replace(/[/@.]/g, '_')).trim();
+            const targetDocId = (m.existingMember?.id || cleanReg || cleanEmail.replace(/[/@.]/g, '_')).trim();
             if (!targetDocId) continue;
 
             const docRef = doc(db, 'members', targetDocId);
-            batch.set(
-              docRef,
-              {
-                name: cleanName || 'Member',
-                registrationNumber: cleanReg,
-                email: cleanEmail || (cleanReg ? `${cleanReg.toLowerCase()}@vitbhopal.ac.in` : ''),
-                phone: cleanPhone,
-                team: cleanTeam,
-                position: cleanPos,
-                updatedAt: nowIso,
-              },
-              { merge: true }
-            );
+            const memberDocPayload: Record<string, any> = {
+              name: cleanName || 'Member',
+              registrationNumber: cleanReg,
+              email: cleanEmail || (cleanReg ? `${cleanReg.toLowerCase()}@vitbhopal.ac.in` : ''),
+              team: cleanTeam,
+              position: cleanPos,
+              updatedAt: nowIso,
+            };
+            if (m.hasPhoneValue || !m.isExisting) {
+              memberDocPayload.phone = cleanPhone;
+            }
+            if (cleanGender) {
+              memberDocPayload.gender = cleanGender;
+            }
+            batch.set(docRef, memberDocPayload, { merge: true });
 
             // Also synchronize with matching document in id_cards collection
             const matchingIdCard = (cleanEmail && idCardsMap.get(cleanEmail)) || (cleanReg && idCardsMap.get(cleanReg));
@@ -989,6 +1134,7 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
         registrationNumber: member.registrationNumber || '',
         email: member.email || '',
         phone: member.phone || '',
+        gender: normalizeMemberGender(member.gender),
         team: member.team || (member.teams && member.teams[0]) || 'Technical',
         position: member.position || 'Core Member',
       });
@@ -999,6 +1145,7 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
         registrationNumber: '',
         email: '',
         phone: '',
+        gender: '',
         team: clubMetadata.domains[0] || 'Technical',
         position: clubMetadata.positions[0] || 'Core Member',
       });
@@ -1051,6 +1198,7 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
     const cleanDomain = memberFormData.team.trim();
     const cleanPosition = memberFormData.position.trim();
     const cleanPhone = (memberFormData.phone || '').trim();
+    const cleanGender = normalizeMemberGender(memberFormData.gender);
 
     // Compulsory fields check: Name, RegNo, Email, Primary Domain, Position are COMPULSORY
     if (!cleanName) {
@@ -1089,6 +1237,7 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
           registrationNumber: cleanReg,
           email: cleanEmail,
           phone: cleanPhone,
+          gender: cleanGender,
           team: cleanDomain,
           position: cleanPosition,
           updatedAt: nowIso,
@@ -1248,6 +1397,7 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
                   name: cleanName,
                   registrationNumber: cleanReg,
                   phone: cleanPhone,
+                  gender: cleanGender,
                   team: assignedTeams.join(' • '),
                   teams: assignedTeams,
                   position: cleanPosition,
@@ -1265,6 +1415,7 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
               registrationNumber: cleanReg,
               email: cleanEmail,
               phone: cleanPhone,
+              gender: cleanGender,
               team: assignedTeams.join(' • '),
               teams: assignedTeams,
               position: cleanPosition,
@@ -1587,6 +1738,7 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
                 setSearchQuery('');
                 setSelectedTeam('ALL');
                 setSelectedPosition('ALL');
+                setSelectedGender('ALL');
                 setBlockedFilter('ALL');
               }}
               className="font-bold text-slate-300"
@@ -1616,6 +1768,45 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
                 <div className="text-3xl sm:text-4xl font-black text-white">
                   {loading ? '…' : members.length}
                 </div>
+                {!loading && (genderCounts.male > 0 || genderCounts.female > 0) && (
+                  <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedGender(selectedGender === 'Male' ? 'ALL' : 'Male')}
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold border transition-colors cursor-pointer ${
+                        selectedGender === 'Male'
+                          ? 'bg-sky-600 text-white border-sky-400'
+                          : 'bg-sky-950/60 text-sky-300 border-sky-700/50 hover:border-sky-500'
+                      }`}
+                    >
+                      Male: {genderCounts.male}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedGender(selectedGender === 'Female' ? 'ALL' : 'Female')}
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold border transition-colors cursor-pointer ${
+                        selectedGender === 'Female'
+                          ? 'bg-pink-600 text-white border-pink-400'
+                          : 'bg-pink-950/60 text-pink-300 border-pink-700/50 hover:border-pink-500'
+                      }`}
+                    >
+                      Female: {genderCounts.female}
+                    </button>
+                    {genderCounts.unspecified > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedGender(selectedGender === 'UNSPECIFIED' ? 'ALL' : 'UNSPECIFIED')}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold border transition-colors cursor-pointer ${
+                          selectedGender === 'UNSPECIFIED'
+                            ? 'bg-slate-600 text-white border-slate-400'
+                            : 'bg-[#222222] text-slate-400 border-[#333333] hover:border-slate-500'
+                        }`}
+                      >
+                        Unset: {genderCounts.unspecified}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
               <p className="text-[11px] text-slate-400 mt-2 sm:mt-3">
                 Registered student members across all technical &amp; creative domains
@@ -1723,6 +1914,17 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
                 <option value="COORDINATOR">Student Coordinators</option>
                 <option value="LEAD">Leads &amp; Heads</option>
                 <option value="MEMBER">Crew Members</option>
+              </select>
+
+              <select
+                value={selectedGender}
+                onChange={(e) => setSelectedGender(e.target.value as 'ALL' | 'Male' | 'Female' | 'UNSPECIFIED')}
+                className="flex-1 sm:flex-initial px-3 py-2 bg-[#1c1c1c] border border-[#333333] rounded-xl text-xs text-white focus:outline-none focus:border-purple-500 cursor-pointer min-w-[115px]"
+              >
+                <option value="ALL">All Genders</option>
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+                {genderCounts.unspecified > 0 && <option value="UNSPECIFIED">Unspecified</option>}
               </select>
 
               <select
@@ -1853,6 +2055,7 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
                 setSearchQuery('');
                 setSelectedTeam('ALL');
                 setSelectedPosition('ALL');
+                setSelectedGender('ALL');
                 setBlockedFilter('ALL');
               }}
               className="px-4 py-2 rounded-xl bg-purple-700 hover:bg-purple-600 text-white text-xs font-bold transition-all mt-2 cursor-pointer"
@@ -1909,7 +2112,10 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
                     <h3 className="text-base font-black text-white group-hover:text-purple-300 transition-colors truncate">
                       {m.name}
                     </h3>
-                    <p className="text-xs text-purple-300/90 font-semibold truncate mt-0.5">{m.team}</p>
+                    <div className="flex items-center justify-between gap-2 mt-0.5">
+                      <p className="text-xs text-purple-300/90 font-semibold truncate">{m.team}</p>
+                      <GenderBadge gender={m.gender} />
+                    </div>
 
                     <div className="mt-3 space-y-1 text-[11px] text-slate-400 font-mono">
                       {m.registrationNumber && (
@@ -2015,6 +2221,7 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
                     <th className="py-3.5 px-4">Registration No.</th>
                     <th className="py-3.5 px-4">Domain / Team</th>
                     <th className="py-3.5 px-4">Role / Position</th>
+                    <th className="py-3.5 px-4">Gender</th>
                     <th className="py-3.5 px-4">Official Email</th>
                     <th className="py-3.5 px-4">Contact</th>
                     {(canManage || canBlockAccess) && <th className="py-3.5 px-4 text-right">Actions</th>}
@@ -2057,6 +2264,10 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
                         >
                           {m.position}
                         </span>
+                      </td>
+                      <td className="py-3 px-4">
+                        <GenderBadge gender={m.gender} />
+                        {!normalizeMemberGender(m.gender) && <span className="text-slate-500">—</span>}
                       </td>
                       <td className="py-3 px-4 font-mono text-slate-400">{m.email}</td>
                       <td className="py-3 px-4 font-mono text-slate-400">{m.phone || '—'}</td>
@@ -2152,15 +2363,18 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
                     </span>
                   </div>
 
-                  {/* Metadata: Domain + Email + Phone */}
+                  {/* Metadata: Domain + Gender + Email + Phone */}
                   <div className="space-y-1 text-[11px] text-slate-400 font-mono">
-                    <div className="flex items-center gap-1.5 text-slate-300">
-                      <span className="text-[9.5px] text-purple-400 font-bold uppercase tracking-wider font-sans">
-                        DOMAIN:
-                      </span>
-                      <span className="font-sans font-semibold text-xs text-purple-200 truncate">
-                        {m.team}
-                      </span>
+                    <div className="flex items-center justify-between gap-2 text-slate-300">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-[9.5px] text-purple-400 font-bold uppercase tracking-wider font-sans">
+                          DOMAIN:
+                        </span>
+                        <span className="font-sans font-semibold text-xs text-purple-200 truncate">
+                          {m.team}
+                        </span>
+                      </div>
+                      <GenderBadge gender={m.gender} />
                     </div>
 
                     <div className="flex items-center gap-1.5 truncate">
@@ -2404,6 +2618,10 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
                           <span className="w-2 h-2 rounded-full bg-purple-400"></span>
                           <span className="text-purple-200">Position / Role</span>
                         </div>
+                        <div className="bg-[#222222] p-2 rounded-lg border border-[#333333] flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-sky-400"></span>
+                          <span className="text-sky-200">Gender (Optional)</span>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -2494,13 +2712,14 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
                       {/* Conflict Action Choice */}
                       {previewMembers.some((m) => m.isExisting) && (
                         <div className="flex items-center gap-2 text-xs">
-                          <span className="text-slate-400 text-[11px] font-bold">Duplicates:</span>
+                          <span className="text-slate-400 text-[11px] font-bold">Mode:</span>
                           <select
                             value={conflictMode}
-                            onChange={(e) => setConflictMode(e.target.value as 'update' | 'skip')}
+                            onChange={(e) => setConflictMode(e.target.value as 'update' | 'skip' | 'gender_only')}
                             className="bg-[#222222] border border-[#333333] rounded-lg px-2.5 py-1 text-xs text-purple-300 font-bold focus:outline-none"
                           >
-                            <option value="update">Update Existing</option>
+                            <option value="gender_only">Gender Only (Safe Merge)</option>
+                            <option value="update">Update Existing Records</option>
                             <option value="skip">Skip Existing</option>
                           </select>
                         </div>
@@ -2561,6 +2780,7 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
                             <th className="p-3">Phone</th>
                             <th className="p-3">Domain</th>
                             <th className="p-3">Position</th>
+                            <th className="p-3">Gender</th>
                             <th className="p-3 text-right">Status</th>
                           </tr>
                         </thead>
@@ -2627,16 +2847,29 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
                                     {row.position}
                                   </span>
                                 </td>
+                                <td className="p-3">
+                                  {row.gender ? (
+                                    <GenderBadge gender={row.gender} />
+                                  ) : (
+                                    <span className="text-slate-500">—</span>
+                                  )}
+                                </td>
                                 <td className="p-3 text-right">
                                   {row.isExisting ? (
                                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-950/60 border border-amber-600/50 text-amber-300 text-[10px] font-bold">
                                       <span className="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
-                                      {conflictMode === 'update' ? 'Will Update' : 'Will Skip'}
+                                      {conflictMode === 'gender_only'
+                                        ? row.gender
+                                          ? 'Gender Only'
+                                          : 'Skip (No Gender)'
+                                        : conflictMode === 'update'
+                                        ? 'Will Update'
+                                        : 'Will Skip'}
                                     </span>
                                   ) : (
                                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-600/50 text-emerald-300 text-[10px] font-bold">
                                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                                      New Member
+                                      {conflictMode === 'gender_only' ? 'Skipped (New)' : 'New Member'}
                                     </span>
                                   )}
                                 </td>
@@ -2703,7 +2936,9 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
                       )}
                       <span>
                         {savingImport
-                          ? 'Importing to Database...'
+                          ? 'Saving to Database...'
+                          : conflictMode === 'gender_only'
+                          ? `Safely Sync Gender (${previewMembers.filter((m) => m.selected && m.isExisting && m.gender).length} Members)`
                           : `Add ${previewMembers.filter((m) => m.selected).length} Members to DB`}
                       </span>
                     </button>
@@ -2843,15 +3078,31 @@ const MembersRoster: React.FC<MembersRosterProps> = ({ onRedirect, isAdmin: prop
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 mb-1">PHONE NUMBER (OPTIONAL)</label>
-                <input
-                  type="tel"
-                  placeholder="e.g. +91 9876543210 (Optional)"
-                  value={memberFormData.phone}
-                  onChange={(e) => setMemberFormData({ ...memberFormData, phone: e.target.value })}
-                  className="w-full px-3 py-2 bg-[#1c1c1c] border border-[#333333] rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-purple-500"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-400 mb-1">PHONE NUMBER (OPTIONAL)</label>
+                  <input
+                    type="tel"
+                    placeholder="e.g. +91 9876543210 (Optional)"
+                    value={memberFormData.phone}
+                    onChange={(e) => setMemberFormData({ ...memberFormData, phone: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#1c1c1c] border border-[#333333] rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-purple-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-400 mb-1">GENDER (OPTIONAL)</label>
+                  <select
+                    value={memberFormData.gender || ''}
+                    onChange={(e) =>
+                      setMemberFormData({ ...memberFormData, gender: normalizeMemberGender(e.target.value) })
+                    }
+                    className="w-full px-3 py-2 bg-[#1c1c1c] border border-[#333333] rounded-lg text-xs text-white focus:outline-none focus:border-purple-500 cursor-pointer"
+                  >
+                    <option value="">Not Specified</option>
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
+                  </select>
+                </div>
               </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-[#262626]">
